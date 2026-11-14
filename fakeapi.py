@@ -21,6 +21,7 @@ class FakeApi:
                 fake.calls.append({"method": self.command, "path": url.path,
                                    "query": dict(urllib.parse.parse_qsl(url.query)),
                                    "auth": self.headers.get("Authorization"),
+                                   "accept": self.headers.get("Accept"),
                                    "body": json.loads(raw) if raw else None})
                 answers = fake.routes.get((self.command, url.path)) or [(404, {"error": {"code": "not_found", "message": "no route"}}, {})]
                 status, body, headers = answers.pop(0) if len(answers) > 1 else answers[0]

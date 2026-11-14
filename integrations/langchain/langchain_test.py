@@ -130,7 +130,8 @@ class LangChain(unittest.TestCase):
             api.add("GET", f"/v1/batches/{ID}", body={"id": ID, "status": "done"})
             api.add("GET", f"/v1/batches/{ID}/items", body={"items": [{"url": "https://a.test/", "status": "done", "result_url": f"{api.url}/r/1"}], "next_cursor": None})
             api.add("GET", "/r/1", body="# A")
-            out = by_name(api)["get_batch"].invoke({"batch_id": ID})
+            out = by_name(api)["get_batch"].invoke({"batch_id": ID, "wait_seconds": 25})
+            self.assertEqual(api.calls[0]["query"], {"wait_seconds": "25"})
             self.assertIn('"content": "# A"', out)
             self.assertIn('"status": "done"', out)
 

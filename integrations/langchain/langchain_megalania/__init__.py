@@ -67,8 +67,8 @@ def megalania_tools(api_key: str | None = None, *, max_credits: int = 128, max_p
             kw["crawl"] = crawl
         return json.dumps(meg.create_batch(urls, **{**kw, "max_credits": max_credits}))
 
-    def get_batch(batch_id: str, cursor: str | None = None, limit: int = 20) -> str:
-        batch = meg.get_batch(batch_id)
+    def get_batch(batch_id: str, cursor: str | None = None, limit: int = 20, wait_seconds: int = 0) -> str:
+        batch = meg.get_batch(batch_id, wait_seconds=wait_seconds)
         page = meg.list_batch_items(batch_id, limit=limit, **({"cursor": cursor} if cursor else {}))
         items = page.get("items") or []
         share = max_chars // max(1, len(items))

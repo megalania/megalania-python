@@ -18,14 +18,30 @@ class Composites(unittest.TestCase):
         with FakeApi() as api:
             for s in ("queued", "running", "done"):
                 api.add("GET", f"/v1/batches/{ID}", body={"id": ID, "status": s})
-            self.assertEqual(client(api).wait_batch(ID, poll=0.01)["status"], "done")
-            self.assertEqual(len(api.calls), 3)
+            self.assertEqual(client(api).wait_batch(ID)["status"], "done")
+            self.assertEqual([c["query"].get("wait_seconds") for c in api.calls], ["25", "25", "25"])
+
+    def test_map_site_on_progress_sees_each_line_and_returns_the_plain_answer(self):
+        plain = {"urls": [{"url": "https://a.test/p", "source": "sitemap"}], "truncated": False}
+        lines = [{"type": "progress", "stage": "start_page", "credits_so_far": 2, "urls": []},
+                 {"type": "progress", "stage": "sitemap", "credits_so_far": 4, "urls": plain["urls"]},
+                 {"type": "result", **plain, "request_id": "r1", "credits_charged": 4}]
+        with FakeApi() as api:
+            api.add("POST", "/v1/map", body=plain)
+            api.add("POST", "/v1/map", body="".join(json.dumps(x) + "\n" for x in lines), **{"Content-Type": "application/x-ndjson"})
+            m = client(api)
+            seen: list[dict] = []
+            self.assertEqual(m.map_site("https://a.test/"), plain)
+            self.assertEqual(m.map_site("https://a.test/", on_progress=seen.append), plain)
+            self.assertEqual([s["stage"] for s in seen], ["start_page", "sitemap"])
+            self.assertEqual([c["accept"] for c in api.calls], ["*/*", "application/x-ndjson"])
 
     def test_wait_batch_times_out(self):
         with FakeApi() as api:
             api.add("GET", f"/v1/batches/{ID}", body={"id": ID, "status": "running"})
             with self.assertRaises(TimeoutError):
-                client(api).wait_batch(ID, timeout=0.05, poll=0.01)
+                client(api).wait_batch(ID, timeout=0.05)
+            self.assertEqual([c["query"].get("wait_seconds") for c in api.calls], [None])
 
     def test_batch_results_skips_items_without_link_and_pages(self):
         with FakeApi() as api:

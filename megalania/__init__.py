@@ -144,9 +144,32 @@ class Megalania:
     def rotate_webhook_secret(self) -> dict:
         return self._json(self._api, "POST", "/v1/account/webhook-secret/rotate")
 
-    def map_site(self, url: str, *, idempotency_key: str | None = None, **params: Any) -> dict:
-        return self._json(self._http, "POST", "/v1/map", idempotency_key=idempotency_key, create=True,
-                          json={"url": url, **params})
+    def map_site(self, url: str, *, idempotency_key: str | None = None,
+                 on_progress: typing.Callable[[dict], None] | None = None, **params: Any) -> dict:
+        if on_progress is None:
+            return self._json(self._http, "POST", "/v1/map", idempotency_key=idempotency_key, create=True,
+                              json={"url": url, **params})
+        headers = {"Idempotency-Key": idempotency_key or str(uuid.uuid4()), "Accept": "application/x-ndjson"}
+        with self._http.stream("POST", "/v1/map", json={"url": url, **params}, headers=headers) as r:
+            if r.status_code >= 400:
+                r.read()
+                raise _error(r)
+            if "ndjson" not in r.headers.get("content-type", ""):
+                r.read()
+                return r.json()
+            for raw in r.iter_lines():
+                if not raw:
+                    continue
+                line = json.loads(raw)
+                if line.get("type") == "progress":
+                    on_progress(line)
+                elif line.get("type") == "result":
+                    return {k: v for k, v in line.items() if k not in ("type", "request_id", "credits_charged")}
+                else:
+                    e = line.get("error") or {}
+                    raise MegalaniaError(500, e.get("code"), e.get("message") or "The map stopped.", None,
+                                         r.headers.get("x-request-id"), None, _headers(r.headers))
+        raise MegalaniaError(500, None, "The map stopped before it ended.", None, None, None)
 
     def create_batch(self, urls: list[str], *, idempotency_key: str | None = None, **params: Any) -> dict:
         return self._json(self._api, "POST", "/v1/batches", idempotency_key=idempotency_key, create=True,
@@ -158,8 +181,9 @@ class Megalania:
     def list_batches(self, **query: Any) -> dict:
         return self._json(self._api, "GET", "/v1/batches", params=query)
 
-    def get_batch(self, id: str) -> dict:
-        return self._json(self._api, "GET", f"/v1/batches/{_id(id)}")
+    def get_batch(self, id: str, *, wait_seconds: int = 0) -> dict:
+        return self._json(self._api, "GET", f"/v1/batches/{_id(id)}",
+                          params={"wait_seconds": wait_seconds} if wait_seconds else None)
 
     def list_batch_items(self, id: str, **query: Any) -> dict:
         return self._json(self._api, "GET", f"/v1/batches/{_id(id)}/items", params=query)
@@ -189,15 +213,15 @@ class Megalania:
     def list_monitor_checks(self, id: str, **query: Any) -> dict:
         return self._json(self._api, "GET", f"/v1/monitors/{_id(id)}/checks", params=query)
 
-    def wait_batch(self, id: str, *, timeout: float = 3600.0, poll: float = 2.0) -> dict:
+    def wait_batch(self, id: str, *, timeout: float = 3600.0) -> dict:
         end = time.monotonic() + timeout
         while True:
-            batch = self.get_batch(id)
+            wait = max(0, min(25, int(end - time.monotonic())))
+            batch = self.get_batch(id, wait_seconds=wait)
             if batch.get("status") in ("done", "failed", "canceled"):
                 return batch
-            if time.monotonic() + poll > end:
+            if wait == 0:
                 raise TimeoutError(f"batch {id} still {batch.get('status')} after {timeout:g} s")
-            time.sleep(poll)
 
     def read_results(self, items: list[dict]) -> list[bytes]:
         links = [item["result_url"] for item in items if item.get("result_url")]
